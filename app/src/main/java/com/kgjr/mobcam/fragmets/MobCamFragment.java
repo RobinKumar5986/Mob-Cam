@@ -7,10 +7,10 @@ import android.os.Bundle;
 
 import androidx.annotation.NonNull;
 import androidx.camera.core.CameraSelector;
+import androidx.camera.core.ImageAnalysis;
 import androidx.camera.core.Preview;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.view.PreviewView;
-import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 
@@ -22,8 +22,11 @@ import android.widget.ImageView;
 
 import com.google.common.util.concurrent.ListenableFuture;
 import com.kgjr.mobcam.R;
+import com.kgjr.mobcam.streaming.FrameStreamer;
 
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MobCamFragment extends Fragment {
 
@@ -31,15 +34,21 @@ public class MobCamFragment extends Fragment {
 
     private PreviewView previewView;
     private Button btnStart;
+    private Button btnMobCam;
     private ImageView btnHelp;
-
 
     private ProcessCameraProvider cameraProvider;
     private boolean isCameraRunning = false;
+    private boolean isMobCamRunning = false;
+
+    private FrameStreamer frameStreamer;
+    private ExecutorService analysisExecutor;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        frameStreamer = new FrameStreamer();
+        analysisExecutor = Executors.newSingleThreadExecutor();
     }
 
     @Override
@@ -54,6 +63,7 @@ public class MobCamFragment extends Fragment {
 
         previewView = view.findViewById(R.id.preview_view);
         btnStart = view.findViewById(R.id.btn_start);
+        btnMobCam = view.findViewById(R.id.btn_mob_cam);
         btnHelp = view.findViewById(R.id.btn_help);
 
         btnStart.setOnClickListener(v -> {
@@ -69,12 +79,15 @@ public class MobCamFragment extends Fragment {
             }
         });
 
-        btnHelp.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showUsbDebuggingHelp();
+        btnMobCam.setOnClickListener(v -> {
+            if (isMobCamRunning) {
+                stopMobCam();
+            } else {
+                startMobCam();
             }
         });
+
+        btnHelp.setOnClickListener(v -> showUsbDebuggingHelp());
     }
 
     private void startCamera() {
@@ -103,8 +116,20 @@ public class MobCamFragment extends Fragment {
 
         preview.setSurfaceProvider(previewView.getSurfaceProvider());
 
+        ImageAnalysis imageAnalysis = new ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build();
+
+        imageAnalysis.setAnalyzer(analysisExecutor, imageProxy -> {
+            if (isMobCamRunning) {
+                frameStreamer.sendFrame(imageProxy);
+            } else {
+                imageProxy.close();
+            }
+        });
+
         cameraProvider.unbindAll();
-        cameraProvider.bindToLifecycle(this, cameraSelector, preview);
+        cameraProvider.bindToLifecycle(this, cameraSelector, preview, imageAnalysis);
     }
 
     private void stopCamera() {
@@ -114,6 +139,25 @@ public class MobCamFragment extends Fragment {
         previewView.setVisibility(View.INVISIBLE);
         isCameraRunning = false;
         btnStart.setText("Start");
+
+        if (isMobCamRunning) {
+            stopMobCam();
+        }
+    }
+
+    private void startMobCam() {
+        if (!isCameraRunning) {
+            startCamera();
+        }
+        frameStreamer.start();
+        isMobCamRunning = true;
+        btnMobCam.setText("Stop Mob Cam");
+    }
+
+    private void stopMobCam() {
+        frameStreamer.stop();
+        isMobCamRunning = false;
+        btnMobCam.setText("Start Mob Cam");
     }
 
     private void showUsbDebuggingHelp() {
@@ -143,10 +187,9 @@ public class MobCamFragment extends Fragment {
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        frameStreamer.stop();
         if (cameraProvider != null) {
             cameraProvider.unbindAll();
         }
     }
-
-
 }
