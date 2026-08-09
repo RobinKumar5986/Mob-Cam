@@ -1,4 +1,4 @@
-package com.kgjr.mobcam.streaming;
+package com.kgjr.mobcam.helpers;
 
 import android.graphics.ImageFormat;
 import android.graphics.Rect;
@@ -11,7 +11,6 @@ import androidx.camera.core.ImageProxy;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
@@ -21,8 +20,8 @@ import java.util.concurrent.Executors;
 public class FrameStreamer {
 
     private static final String TAG = "FrameStreamer";
-    private static final int PORT = 5000;
-    private static final int JPEG_QUALITY = 70;
+    private static final int PORT = 4343;
+    private static final int JPEG_QUALITY = 100;
 
     private final ExecutorService serverExecutor = Executors.newSingleThreadExecutor();
 

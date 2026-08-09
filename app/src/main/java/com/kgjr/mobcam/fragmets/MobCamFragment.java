@@ -6,10 +6,6 @@ import android.content.pm.PackageManager;
 import android.os.Bundle;
 
 import androidx.annotation.NonNull;
-import androidx.camera.core.CameraSelector;
-import androidx.camera.core.ImageAnalysis;
-import androidx.camera.core.Preview;
-import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.view.PreviewView;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
@@ -20,11 +16,10 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.ImageView;
 
-import com.google.common.util.concurrent.ListenableFuture;
 import com.kgjr.mobcam.R;
-import com.kgjr.mobcam.streaming.FrameStreamer;
+import com.kgjr.mobcam.helpers.CameraHelper;
+import com.kgjr.mobcam.helpers.FrameStreamer;
 
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -33,12 +28,11 @@ public class MobCamFragment extends Fragment {
     private static final int CAMERA_REQUEST_CODE = 100;
 
     private PreviewView previewView;
-    private Button btnStart;
     private Button btnMobCam;
     private ImageView btnHelp;
+    private ImageView btnFlipCam;
 
-    private ProcessCameraProvider cameraProvider;
-    private boolean isCameraRunning = false;
+    private CameraHelper cameraHelper;
     private boolean isMobCamRunning = false;
 
     private FrameStreamer frameStreamer;
@@ -62,22 +56,19 @@ public class MobCamFragment extends Fragment {
         super.onViewCreated(view, savedInstanceState);
 
         previewView = view.findViewById(R.id.preview_view);
-        btnStart = view.findViewById(R.id.btn_start);
+        previewView.setScaleType(PreviewView.ScaleType.FIT_CENTER);
         btnMobCam = view.findViewById(R.id.btn_mob_cam);
         btnHelp = view.findViewById(R.id.btn_help);
+        btnFlipCam = view.findViewById(R.id.btn_flip_cam);
 
-        btnStart.setOnClickListener(v -> {
-            if (isCameraRunning) {
-                stopCamera();
-            } else {
-                if (ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.CAMERA)
-                        != PackageManager.PERMISSION_GRANTED) {
-                    requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_REQUEST_CODE);
-                } else {
-                    startCamera();
-                }
-            }
-        });
+        cameraHelper = new CameraHelper(requireContext(), this, previewView, analysisExecutor,
+                imageProxy -> {
+                    if (isMobCamRunning) {
+                        frameStreamer.sendFrame(imageProxy);
+                    } else {
+                        imageProxy.close();
+                    }
+                });
 
         btnMobCam.setOnClickListener(v -> {
             if (isMobCamRunning) {
@@ -88,66 +79,36 @@ public class MobCamFragment extends Fragment {
         });
 
         btnHelp.setOnClickListener(v -> showUsbDebuggingHelp());
+
+        btnFlipCam.setOnClickListener(v -> cameraHelper.flip());
+
+        requestCameraPermissionAndStart();
     }
 
-    private void startCamera() {
-        ListenableFuture<ProcessCameraProvider> cameraProviderFuture =
-                ProcessCameraProvider.getInstance(requireContext());
-
-        cameraProviderFuture.addListener(() -> {
-            try {
-                cameraProvider = cameraProviderFuture.get();
-                bindPreview(cameraProvider);
-                previewView.setVisibility(View.VISIBLE);
-                isCameraRunning = true;
-                btnStart.setText("Stop");
-            } catch (ExecutionException | InterruptedException e) {
-                e.printStackTrace();
-            }
-        }, ContextCompat.getMainExecutor(requireContext()));
-    }
-
-    private void bindPreview(ProcessCameraProvider cameraProvider) {
-        Preview preview = new Preview.Builder().build();
-
-        CameraSelector cameraSelector = new CameraSelector.Builder()
-                .requireLensFacing(CameraSelector.LENS_FACING_BACK)
-                .build();
-
-        preview.setSurfaceProvider(previewView.getSurfaceProvider());
-
-        ImageAnalysis imageAnalysis = new ImageAnalysis.Builder()
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .build();
-
-        imageAnalysis.setAnalyzer(analysisExecutor, imageProxy -> {
-            if (isMobCamRunning) {
-                frameStreamer.sendFrame(imageProxy);
-            } else {
-                imageProxy.close();
-            }
-        });
-
-        cameraProvider.unbindAll();
-        cameraProvider.bindToLifecycle(this, cameraSelector, preview, imageAnalysis);
-    }
-
-    private void stopCamera() {
-        if (cameraProvider != null) {
-            cameraProvider.unbindAll();
-        }
-        previewView.setVisibility(View.INVISIBLE);
-        isCameraRunning = false;
-        btnStart.setText("Start");
-
-        if (isMobCamRunning) {
-            stopMobCam();
+    private void requestCameraPermissionAndStart() {
+        if (ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_REQUEST_CODE);
+        } else {
+            cameraHelper.start(cameraStartListener);
         }
     }
+
+    private final CameraHelper.CameraStartListener cameraStartListener = new CameraHelper.CameraStartListener() {
+        @Override
+        public void onCameraStarted() {
+            // no-op, preview binds itself
+        }
+
+        @Override
+        public void onCameraError(Exception e) {
+            e.printStackTrace();
+        }
+    };
 
     private void startMobCam() {
-        if (!isCameraRunning) {
-            startCamera();
+        if (!cameraHelper.isRunning()) {
+            cameraHelper.start(cameraStartListener);
         }
         frameStreamer.start();
         isMobCamRunning = true;
@@ -180,7 +141,7 @@ public class MobCamFragment extends Fragment {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == CAMERA_REQUEST_CODE && grantResults.length > 0
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            startCamera();
+            cameraHelper.start(cameraStartListener);
         }
     }
 
@@ -188,8 +149,8 @@ public class MobCamFragment extends Fragment {
     public void onDestroyView() {
         super.onDestroyView();
         frameStreamer.stop();
-        if (cameraProvider != null) {
-            cameraProvider.unbindAll();
+        if (cameraHelper != null) {
+            cameraHelper.stop();
         }
     }
 }

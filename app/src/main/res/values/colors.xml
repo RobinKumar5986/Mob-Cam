@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="black">#FF000000</color>
-    <color name="white">#FFFFFFFF</color>
+    <color name="mobcam_primary">#1A1A2E</color>
+    <color name="mobcam_primary_dark">#0F0F1A</color>
+    <color name="mobcam_accent">#00E0C7</color>
+    <color name="mobcam_accent_dark">#00B8A3</color>
+    <color name="mobcam_surface">#16213E</color>
+    <color name="mobcam_on_accent">#0A0A0A</color>
+    <color name="mobcam_help_icon">#FFFFFF</color>
+    <color name="white">#FFFFFF</color>
+    <color name="black">#000000</color>
 </resources>
