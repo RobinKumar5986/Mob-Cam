@@ -6,9 +6,12 @@ import android.content.pm.PackageManager;
 import android.os.Bundle;
 
 import androidx.annotation.NonNull;
+import androidx.camera.core.ImageProxy;
 import androidx.camera.view.PreviewView;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
+import androidx.navigation.NavController;
+import androidx.navigation.Navigation;
 
 import android.view.LayoutInflater;
 import android.view.View;
@@ -17,8 +20,11 @@ import android.widget.Button;
 import android.widget.ImageView;
 
 import com.kgjr.mobcam.R;
+import com.kgjr.mobcam.helpers.BackgroundOption;
 import com.kgjr.mobcam.helpers.CameraHelper;
 import com.kgjr.mobcam.helpers.FrameStreamer;
+import com.kgjr.mobcam.helpers.ImageProcessor;
+import com.kgjr.mobcam.localDb.SettingSharePreference;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -30,13 +36,25 @@ public class MobCamFragment extends Fragment {
     private PreviewView previewView;
     private Button btnMobCam;
     private ImageView btnHelp;
-    private ImageView btnFlipCam;
+    private ImageView btnFlipCam, btnSetting;
 
     private CameraHelper cameraHelper;
     private boolean isMobCamRunning = false;
 
     private FrameStreamer frameStreamer;
     private ExecutorService analysisExecutor;
+    private SettingSharePreference settingSharePreference;
+
+    private boolean headLockEnabled;
+    private boolean removeBackgroundEnabled;
+    private int chromaColor;
+    private BackgroundOption backgroundOption;
+    private String customBackgroundUri;
+    private boolean blurEnabled;
+    private int blurIntensity;
+
+    NavController navController;
+
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -55,20 +73,19 @@ public class MobCamFragment extends Fragment {
     public void onViewCreated(@NonNull View view, Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
+        settingSharePreference = new SettingSharePreference(requireContext());
+
         previewView = view.findViewById(R.id.preview_view);
         previewView.setScaleType(PreviewView.ScaleType.FIT_CENTER);
         btnMobCam = view.findViewById(R.id.btn_mob_cam);
         btnHelp = view.findViewById(R.id.btn_help);
         btnFlipCam = view.findViewById(R.id.btn_flip_cam);
+        btnSetting = view.findViewById(R.id.btn_setting);
+
+        navController = Navigation.findNavController(view);
 
         cameraHelper = new CameraHelper(requireContext(), this, previewView, analysisExecutor,
-                imageProxy -> {
-                    if (isMobCamRunning) {
-                        frameStreamer.sendFrame(imageProxy);
-                    } else {
-                        imageProxy.close();
-                    }
-                });
+                this::onFrameAvailable);
 
         btnMobCam.setOnClickListener(v -> {
             if (isMobCamRunning) {
@@ -82,7 +99,45 @@ public class MobCamFragment extends Fragment {
 
         btnFlipCam.setOnClickListener(v -> cameraHelper.flip());
 
+        btnSetting.setOnClickListener(v -> navigateToSettings());
+
         requestCameraPermissionAndStart();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        loadSmartConfigSettings();
+    }
+
+    private void loadSmartConfigSettings() {
+        headLockEnabled = settingSharePreference.isHeadLockEnabled();
+        removeBackgroundEnabled = settingSharePreference.isRemoveBackgroundEnabled();
+        chromaColor = settingSharePreference.getChromaColor();
+        backgroundOption = settingSharePreference.getBackgroundOption();
+        customBackgroundUri = settingSharePreference.getCustomBackgroundUri();
+        blurEnabled = settingSharePreference.isBlurEnabled();
+        blurIntensity = settingSharePreference.getBlurIntensity();
+    }
+
+    private void onFrameAvailable(ImageProxy imageProxy) {
+        if (!isMobCamRunning) {
+            imageProxy.close();
+            return;
+        }
+
+        ImageProxy frame = imageProxy;
+        frame = ImageProcessor.applyHeadLock(frame, headLockEnabled);
+        frame = ImageProcessor.applyBackgroundRemoval(frame, removeBackgroundEnabled, chromaColor);
+        frame = ImageProcessor.applyBackgroundReplacement(frame, removeBackgroundEnabled,
+                backgroundOption, customBackgroundUri);
+        frame = ImageProcessor.applyBlur(frame, blurEnabled, blurIntensity);
+
+        frameStreamer.sendFrame(frame);
+    }
+
+    private void navigateToSettings() {
+        navController.navigate(R.id.action_mobCamFragment_to_settingFragment);
     }
 
     private void requestCameraPermissionAndStart() {
@@ -107,6 +162,7 @@ public class MobCamFragment extends Fragment {
     };
 
     private void startMobCam() {
+        loadSmartConfigSettings();
         if (!cameraHelper.isRunning()) {
             cameraHelper.start(cameraStartListener);
         }

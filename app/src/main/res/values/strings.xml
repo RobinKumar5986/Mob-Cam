@@ -1,7 +1,8 @@
 <resources>
     <string name="app_name">Mob Cam</string>
-    <!-- TODO: Remove or change this placeholder text -->
     <string name="hello_blank_fragment">Hello blank fragment</string>
     <string name="info">provide info to the users</string>
     <string name="flip_cam">to file the camera</string>
+    <string name="iso_value_format">ISO %d</string>
+    <string name="blur_value_format">%d%%</string>
 </resources>

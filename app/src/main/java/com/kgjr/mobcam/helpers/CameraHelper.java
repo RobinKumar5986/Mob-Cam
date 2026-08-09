@@ -108,4 +108,9 @@ public class CameraHelper {
         cameraProvider.unbindAll();
         cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview, imageAnalysis);
     }
+
+
+    public boolean isFrontFacing() {
+        return lensFacing == CameraSelector.LENS_FACING_FRONT;
+    }
 }
