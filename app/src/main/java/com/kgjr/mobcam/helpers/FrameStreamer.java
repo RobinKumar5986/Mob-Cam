@@ -54,6 +54,7 @@ public class FrameStreamer {
         });
     }
 
+    /** Kept for callers that still hand over a raw camera ImageProxy directly. */
     public void sendFrame(@NonNull ImageProxy imageProxy) {
         if (!running || outputStream == null) {
             imageProxy.close();
@@ -62,19 +63,36 @@ public class FrameStreamer {
 
         try {
             byte[] jpegBytes = imageProxyToJpeg(imageProxy);
-
-            synchronized (this) {
-                if (outputStream != null) {
-                    outputStream.writeInt(jpegBytes.length);
-                    outputStream.write(jpegBytes);
-                    outputStream.flush();
-                }
-            }
+            writeFrame(jpegBytes);
         } catch (IOException e) {
             Log.w(TAG, "Client disconnected or write failed, dropping frame", e);
             closeClient();
         } finally {
             imageProxy.close();
+        }
+    }
+
+    /** Used by the ImageProcessor pipeline, which already produces JPEG bytes from a Bitmap. */
+    public void sendFrame(@NonNull byte[] jpegBytes) {
+        if (!running || outputStream == null) {
+            return;
+        }
+
+        try {
+            writeFrame(jpegBytes);
+        } catch (IOException e) {
+            Log.w(TAG, "Client disconnected or write failed, dropping frame", e);
+            closeClient();
+        }
+    }
+
+    private void writeFrame(byte[] jpegBytes) throws IOException {
+        synchronized (this) {
+            if (outputStream != null) {
+                outputStream.writeInt(jpegBytes.length);
+                outputStream.write(jpegBytes);
+                outputStream.flush();
+            }
         }
     }
 

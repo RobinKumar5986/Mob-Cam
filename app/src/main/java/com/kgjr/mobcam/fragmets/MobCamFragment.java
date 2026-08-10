@@ -3,6 +3,7 @@ package com.kgjr.mobcam.fragmets;
 import android.Manifest;
 import android.app.AlertDialog;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Paint;
 import android.os.Bundle;
 import android.os.Handler;
@@ -241,15 +242,15 @@ public class MobCamFragment extends Fragment {
         ImageProcessor.applyManualControls(imageProxy, contrastProgress, brightnessProgress,
                 saturationProgress, isoValue, wbPosition);
 
-        ImageProxy frame = imageProxy;
-        frame = ImageProcessor.applyHeadLock(frame, headLockEnabled);
+        Bitmap frame = ImageProcessor.applyHeadLock(imageProxy, headLockEnabled);
+        imageProxy.close();
         frame = ImageProcessor.applyBackgroundRemoval(frame, removeBackgroundEnabled, chromaColor);
         frame = ImageProcessor.applyBackgroundReplacement(frame, removeBackgroundEnabled,
                 backgroundOption, customBackgroundUri);
         frame = ImageProcessor.applyBlur(frame, blurEnabled, blurIntensity);
 
         frameCount.incrementAndGet();
-        frameStreamer.sendFrame(frame);
+        frameStreamer.sendFrame(ImageProcessor.bitmapToJpeg(frame));
     }
 
     private void navigateToSettings() {

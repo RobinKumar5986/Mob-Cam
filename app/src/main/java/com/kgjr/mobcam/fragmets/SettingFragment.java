@@ -1,5 +1,6 @@
 package com.kgjr.mobcam.fragmets;
 
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.net.Uri;
@@ -253,20 +254,19 @@ public class SettingFragment extends Fragment {
 
     /**
      * Runs every camera frame through the smart-config effect pipeline.
-     * Each stage is currently a pass-through (see ImageEffectsProcessor) —
+     * Each stage is currently a pass-through (see ImageProcessor) —
      * they'll start actually modifying the frame once implemented.
      */
     private void processFrame(ImageProxy imageProxy) {
-        ImageProcessor.applyManualControls(imageProxy, contrastProgress, brightnessProgress,
-                saturationProgress, isoValue, wbPosition);
-
-        ImageProxy frame = imageProxy;
-        frame = ImageProcessor.applyHeadLock(frame, headLockEnabled);
-        frame = ImageProcessor.applyBackgroundRemoval(frame, removeBackgroundEnabled, chromaColor);
-        frame = ImageProcessor.applyBackgroundReplacement(frame, removeBackgroundEnabled,
-                backgroundOption, customBackgroundUri);
-        frame = ImageProcessor.applyBlur(frame, blurEnabled, blurIntensity);
-        frame.close();
+//        ImageProcessor.applyManualControls(imageProxy, contrastProgress, brightnessProgress,
+//                saturationProgress, isoValue, wbPosition);
+//
+//        Bitmap frame = ImageProcessor.applyHeadLock(imageProxy, headLockEnabled);
+//        imageProxy.close();
+//        frame = ImageProcessor.applyBackgroundRemoval(frame, removeBackgroundEnabled, chromaColor);
+//        frame = ImageProcessor.applyBackgroundReplacement(frame, removeBackgroundEnabled,
+//                backgroundOption, customBackgroundUri);
+//        frame = ImageProcessor.applyBlur(frame, blurEnabled, blurIntensity);
     }
 
     private void setupBackAndFlip(View view) {
