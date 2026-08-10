@@ -257,6 +257,9 @@ public class SettingFragment extends Fragment {
      * they'll start actually modifying the frame once implemented.
      */
     private void processFrame(ImageProxy imageProxy) {
+        ImageProcessor.applyManualControls(imageProxy, contrastProgress, brightnessProgress,
+                saturationProgress, isoValue, wbPosition);
+
         ImageProxy frame = imageProxy;
         frame = ImageProcessor.applyHeadLock(frame, headLockEnabled);
         frame = ImageProcessor.applyBackgroundRemoval(frame, removeBackgroundEnabled, chromaColor);

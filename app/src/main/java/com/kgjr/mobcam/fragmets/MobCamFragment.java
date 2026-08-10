@@ -3,7 +3,13 @@ package com.kgjr.mobcam.fragmets;
 import android.Manifest;
 import android.app.AlertDialog;
 import android.content.pm.PackageManager;
+import android.graphics.Paint;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.GestureDetector;
+import android.view.MotionEvent;
+import android.view.WindowManager;
 
 import androidx.annotation.NonNull;
 import androidx.camera.core.ImageProxy;
@@ -18,6 +24,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.ImageView;
+import android.widget.TextView;
 
 import com.kgjr.mobcam.R;
 import com.kgjr.mobcam.helpers.BackgroundOption;
@@ -28,15 +35,21 @@ import com.kgjr.mobcam.localDb.SettingSharePreference;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class MobCamFragment extends Fragment {
 
     private static final int CAMERA_REQUEST_CODE = 100;
+    private static final float DIM_BRIGHTNESS = 0.01f;
+    private static final float DEFAULT_BRIGHTNESS = -1f;
 
     private PreviewView previewView;
     private Button btnMobCam;
     private ImageView btnHelp;
     private ImageView btnFlipCam, btnSetting;
+    private TextView btnDim;
+    private TextView tvFps;
+    private View dimOverlay;
 
     private CameraHelper cameraHelper;
     private boolean isMobCamRunning = false;
@@ -44,6 +57,12 @@ public class MobCamFragment extends Fragment {
     private FrameStreamer frameStreamer;
     private ExecutorService analysisExecutor;
     private SettingSharePreference settingSharePreference;
+
+    private int contrastProgress;
+    private int brightnessProgress;
+    private int saturationProgress;
+    private int isoValue;
+    private int wbPosition;
 
     private boolean headLockEnabled;
     private boolean removeBackgroundEnabled;
@@ -53,8 +72,14 @@ public class MobCamFragment extends Fragment {
     private boolean blurEnabled;
     private int blurIntensity;
 
-    NavController navController;
+    private boolean isScreenDimmed = false;
+    private GestureDetector doubleTapDetector;
 
+    private final AtomicInteger frameCount = new AtomicInteger(0);
+    private final Handler fpsHandler = new Handler(Looper.getMainLooper());
+    private Runnable fpsRunnable;
+
+    NavController navController;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -77,10 +102,15 @@ public class MobCamFragment extends Fragment {
 
         previewView = view.findViewById(R.id.preview_view);
         previewView.setScaleType(PreviewView.ScaleType.FIT_CENTER);
+        previewView.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);
+
         btnMobCam = view.findViewById(R.id.btn_mob_cam);
         btnHelp = view.findViewById(R.id.btn_help);
         btnFlipCam = view.findViewById(R.id.btn_flip_cam);
         btnSetting = view.findViewById(R.id.btn_setting);
+        btnDim = view.findViewById(R.id.btn_dim);
+        tvFps = view.findViewById(R.id.tv_fps);
+        dimOverlay = view.findViewById(R.id.view_dim_overlay);
 
         navController = Navigation.findNavController(view);
 
@@ -101,6 +131,11 @@ public class MobCamFragment extends Fragment {
 
         btnSetting.setOnClickListener(v -> navigateToSettings());
 
+        setupDimFeature();
+        setupFpsCounter();
+
+        requireActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
         requestCameraPermissionAndStart();
     }
 
@@ -108,9 +143,77 @@ public class MobCamFragment extends Fragment {
     public void onResume() {
         super.onResume();
         loadSmartConfigSettings();
+        applyPreviewColorFilter();
+    }
+
+    private void setupDimFeature() {
+        btnDim.setOnClickListener(v -> dimScreen());
+
+        doubleTapDetector = new GestureDetector(requireContext(), new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDown(@NonNull MotionEvent e) {
+                return true;
+            }
+
+            @Override
+            public boolean onDoubleTap(@NonNull MotionEvent e) {
+                if (isScreenDimmed) {
+                    brightenScreen();
+                }
+                return true;
+            }
+        });
+
+        dimOverlay.setOnTouchListener((v, event) -> {
+            doubleTapDetector.onTouchEvent(event);
+            return true;
+        });
+    }
+
+    private void dimScreen() {
+        dimOverlay.setVisibility(View.VISIBLE);
+        dimOverlay.bringToFront();
+
+        WindowManager.LayoutParams params = requireActivity().getWindow().getAttributes();
+        params.screenBrightness = DIM_BRIGHTNESS;
+        requireActivity().getWindow().setAttributes(params);
+
+        isScreenDimmed = true;
+        btnDim.setText("Dimmed");
+    }
+
+    private void brightenScreen() {
+        dimOverlay.setVisibility(View.GONE);
+
+        WindowManager.LayoutParams params = requireActivity().getWindow().getAttributes();
+        params.screenBrightness = DEFAULT_BRIGHTNESS;
+        requireActivity().getWindow().setAttributes(params);
+
+        isScreenDimmed = false;
+        btnDim.setText("Dim");
+    }
+
+    private void setupFpsCounter() {
+        fpsRunnable = new Runnable() {
+            @Override
+            public void run() {
+                int fps = frameCount.getAndSet(0);
+                if (tvFps != null) {
+                    tvFps.setText(fps + " FPS");
+                }
+                fpsHandler.postDelayed(this, 1000);
+            }
+        };
+        fpsHandler.post(fpsRunnable);
     }
 
     private void loadSmartConfigSettings() {
+        contrastProgress = settingSharePreference.getContrast();
+        brightnessProgress = settingSharePreference.getBrightness();
+        saturationProgress = settingSharePreference.getSaturation();
+        isoValue = settingSharePreference.getIso();
+        wbPosition = settingSharePreference.getWbPosition();
+
         headLockEnabled = settingSharePreference.isHeadLockEnabled();
         removeBackgroundEnabled = settingSharePreference.isRemoveBackgroundEnabled();
         chromaColor = settingSharePreference.getChromaColor();
@@ -120,11 +223,23 @@ public class MobCamFragment extends Fragment {
         blurIntensity = settingSharePreference.getBlurIntensity();
     }
 
+    private void applyPreviewColorFilter() {
+        if (previewView == null) {
+            return;
+        }
+        Paint paint = ImageProcessor.buildFilterPaint(contrastProgress, brightnessProgress,
+                saturationProgress, isoValue, wbPosition);
+        previewView.setLayerType(View.LAYER_TYPE_HARDWARE, paint);
+    }
+
     private void onFrameAvailable(ImageProxy imageProxy) {
         if (!isMobCamRunning) {
             imageProxy.close();
             return;
         }
+
+        ImageProcessor.applyManualControls(imageProxy, contrastProgress, brightnessProgress,
+                saturationProgress, isoValue, wbPosition);
 
         ImageProxy frame = imageProxy;
         frame = ImageProcessor.applyHeadLock(frame, headLockEnabled);
@@ -133,6 +248,7 @@ public class MobCamFragment extends Fragment {
                 backgroundOption, customBackgroundUri);
         frame = ImageProcessor.applyBlur(frame, blurEnabled, blurIntensity);
 
+        frameCount.incrementAndGet();
         frameStreamer.sendFrame(frame);
     }
 
@@ -152,7 +268,7 @@ public class MobCamFragment extends Fragment {
     private final CameraHelper.CameraStartListener cameraStartListener = new CameraHelper.CameraStartListener() {
         @Override
         public void onCameraStarted() {
-            // no-op, preview binds itself
+            applyPreviewColorFilter();
         }
 
         @Override
@@ -163,6 +279,7 @@ public class MobCamFragment extends Fragment {
 
     private void startMobCam() {
         loadSmartConfigSettings();
+        applyPreviewColorFilter();
         if (!cameraHelper.isRunning()) {
             cameraHelper.start(cameraStartListener);
         }
@@ -175,6 +292,10 @@ public class MobCamFragment extends Fragment {
         frameStreamer.stop();
         isMobCamRunning = false;
         btnMobCam.setText("Start Mob Cam");
+        frameCount.set(0);
+        if (tvFps != null) {
+            tvFps.setText("0 FPS");
+        }
     }
 
     private void showUsbDebuggingHelp() {
@@ -207,6 +328,11 @@ public class MobCamFragment extends Fragment {
         frameStreamer.stop();
         if (cameraHelper != null) {
             cameraHelper.stop();
+        }
+        fpsHandler.removeCallbacks(fpsRunnable);
+        requireActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (isScreenDimmed) {
+            brightenScreen();
         }
     }
 }
