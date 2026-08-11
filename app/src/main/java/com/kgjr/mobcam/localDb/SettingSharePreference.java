@@ -23,6 +23,7 @@ public class SettingSharePreference {
     private static final String KEY_CUSTOM_BACKGROUND_URI = "custom_background_uri";
     private static final String KEY_BLUR_ENABLED = "blur_enabled";
     private static final String KEY_BLUR_INTENSITY = "blur_intensity";
+    private static final String KEY_TARGET_FPS = "target_fps";
 
     public static final int DEFAULT_VALUE = 100;
     public static final int MIN_ISO = 100;
@@ -32,6 +33,7 @@ public class SettingSharePreference {
     public static final String WB_MODE_MANUAL = "MANUAL";
     public static final int DEFAULT_CHROMA_COLOR = Color.parseColor("#00B140");
     public static final int DEFAULT_BLUR_INTENSITY = 0;
+    public static final int DEFAULT_FPS = 24;
 
     private final SharedPreferences preferences;
 
@@ -97,10 +99,14 @@ public class SettingSharePreference {
         return preferences.getInt(KEY_BLUR_INTENSITY, DEFAULT_BLUR_INTENSITY);
     }
 
+    public int getTargetFps() {
+        return preferences.getInt(KEY_TARGET_FPS, DEFAULT_FPS);
+    }
+
     public void save(int contrast, int brightness, int saturation, int iso, String wbMode, int wbPosition,
                      boolean headLockEnabled, boolean removeBackgroundEnabled, int chromaColor,
                      BackgroundOption backgroundOption, String customBackgroundUri,
-                     boolean blurEnabled, int blurIntensity) {
+                     boolean blurEnabled, int blurIntensity, int targetFps) {
         SharedPreferences.Editor editor = preferences.edit()
                 .putInt(KEY_CONTRAST, contrast)
                 .putInt(KEY_BRIGHTNESS, brightness)
@@ -113,7 +119,8 @@ public class SettingSharePreference {
                 .putInt(KEY_CHROMA_COLOR, chromaColor)
                 .putString(KEY_BACKGROUND_OPTION, backgroundOption.name())
                 .putBoolean(KEY_BLUR_ENABLED, blurEnabled)
-                .putInt(KEY_BLUR_INTENSITY, blurIntensity);
+                .putInt(KEY_BLUR_INTENSITY, blurIntensity)
+                .putInt(KEY_TARGET_FPS, targetFps);
 
         if (customBackgroundUri != null) {
             editor.putString(KEY_CUSTOM_BACKGROUND_URI, customBackgroundUri);

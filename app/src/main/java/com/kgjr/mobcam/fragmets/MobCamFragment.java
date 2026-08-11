@@ -64,6 +64,7 @@ public class MobCamFragment extends Fragment {
     private int saturationProgress;
     private int isoValue;
     private int wbPosition;
+    private int targetFps;
 
     private boolean headLockEnabled;
     private boolean removeBackgroundEnabled;
@@ -214,6 +215,7 @@ public class MobCamFragment extends Fragment {
         saturationProgress = settingSharePreference.getSaturation();
         isoValue = settingSharePreference.getIso();
         wbPosition = settingSharePreference.getWbPosition();
+        targetFps = settingSharePreference.getTargetFps();
 
         headLockEnabled = settingSharePreference.isHeadLockEnabled();
         removeBackgroundEnabled = settingSharePreference.isRemoveBackgroundEnabled();
@@ -222,6 +224,10 @@ public class MobCamFragment extends Fragment {
         customBackgroundUri = settingSharePreference.getCustomBackgroundUri();
         blurEnabled = settingSharePreference.isBlurEnabled();
         blurIntensity = settingSharePreference.getBlurIntensity();
+
+        if (cameraHelper != null) {
+            cameraHelper.setTargetFps(targetFps);
+        }
     }
 
     private void applyPreviewColorFilter() {
@@ -235,6 +241,11 @@ public class MobCamFragment extends Fragment {
 
     private void onFrameAvailable(ImageProxy imageProxy) {
         if (!isMobCamRunning) {
+            imageProxy.close();
+            return;
+        }
+
+        if (!ImageProcessor.shouldProcessFrame(targetFps)) {
             imageProxy.close();
             return;
         }

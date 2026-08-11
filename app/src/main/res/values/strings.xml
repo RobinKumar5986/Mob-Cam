@@ -5,4 +5,5 @@
     <string name="flip_cam">to file the camera</string>
     <string name="iso_value_format">ISO %d</string>
     <string name="blur_value_format">%d%%</string>
+    <string name="fps_value_format">%d FPS</string>
 </resources>

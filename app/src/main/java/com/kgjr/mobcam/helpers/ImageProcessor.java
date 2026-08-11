@@ -26,6 +26,21 @@ public class ImageProcessor {
     // Owned here so callers never have to construct/track it themselves.
     private static final FaceHeadLockProcessor faceHeadLockProcessor = new FaceHeadLockProcessor();
 
+    private static long lastFrameTimestampNanos = 0L;
+
+    public static boolean shouldProcessFrame(int targetFps) {
+        if (targetFps <= 0) {
+            return true;
+        }
+        long now = System.nanoTime();
+        long minIntervalNanos = 1_000_000_000L / targetFps;
+        if (now - lastFrameTimestampNanos < minIntervalNanos) {
+            return false;
+        }
+        lastFrameTimestampNanos = now;
+        return true;
+    }
+
     public static Paint buildFilterPaint(int contrastProgress, int brightnessProgress, int saturationProgress,
                                          int iso, int wbPosition) {
         float contrast = contrastProgress / 100f;
@@ -268,7 +283,6 @@ public class ImageProcessor {
         return Math.max(min, Math.min(max, value));
     }
 
-    // --- Bitmap-based overloads so the rest of the pipeline can chain after applyHeadLock ---
 
     public static Bitmap applyBackgroundRemoval(Bitmap image, boolean enabled, int chromaKeyColor) {
         return image;

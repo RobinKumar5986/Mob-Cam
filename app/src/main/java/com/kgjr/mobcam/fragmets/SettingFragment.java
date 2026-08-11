@@ -54,10 +54,12 @@ public class SettingFragment extends Fragment {
     private SeekBar seekSaturation;
     private SeekBar seekIso;
     private SeekBar seekWbManual;
+    private SeekBar seekFps;
     private TextView tvContrastValue;
     private TextView tvBrightnessValue;
     private TextView tvSaturationValue;
     private TextView tvIsoValue;
+    private TextView tvFpsValue;
     private ChipGroup chipGroupWb;
     private Chip chipTungsten;
     private Chip chipIncandescent;
@@ -99,6 +101,7 @@ public class SettingFragment extends Fragment {
     private String savedCustomBackgroundUri;
     private boolean savedBlurEnabled;
     private int savedBlurIntensity;
+    private int savedFps;
 
     private int contrastProgress;
     private int brightnessProgress;
@@ -116,6 +119,8 @@ public class SettingFragment extends Fragment {
     private String customBackgroundUri;
     private boolean blurEnabled;
     private int blurIntensity;
+    private int fpsValue;
+    private int maxSupportedFps;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -154,6 +159,7 @@ public class SettingFragment extends Fragment {
         setupBackAndFlip(view);
         setupColorSliders();
         setupIsoSlider();
+        setupFpsSlider();
         setupWhiteBalance();
         setupSmartConfig();
         setupActionButtons(view);
@@ -178,6 +184,7 @@ public class SettingFragment extends Fragment {
         savedCustomBackgroundUri = settingSharePreference.getCustomBackgroundUri();
         savedBlurEnabled = settingSharePreference.isBlurEnabled();
         savedBlurIntensity = settingSharePreference.getBlurIntensity();
+        savedFps = settingSharePreference.getTargetFps();
 
         contrastProgress = savedContrast;
         brightnessProgress = savedBrightness;
@@ -192,6 +199,7 @@ public class SettingFragment extends Fragment {
         customBackgroundUri = savedCustomBackgroundUri;
         blurEnabled = savedBlurEnabled;
         blurIntensity = savedBlurIntensity;
+        fpsValue = savedFps;
         useFrontCamera = settingSharePreference.isFrontCamera();
     }
 
@@ -205,10 +213,12 @@ public class SettingFragment extends Fragment {
         seekSaturation = view.findViewById(R.id.seek_saturation);
         seekIso = view.findViewById(R.id.seek_iso);
         seekWbManual = view.findViewById(R.id.seek_wb_manual);
+        seekFps = view.findViewById(R.id.seek_fps);
         tvContrastValue = view.findViewById(R.id.tv_contrast_value);
         tvBrightnessValue = view.findViewById(R.id.tv_brightness_value);
         tvSaturationValue = view.findViewById(R.id.tv_saturation_value);
         tvIsoValue = view.findViewById(R.id.tv_iso_value);
+        tvFpsValue = view.findViewById(R.id.tv_fps_value);
         chipGroupWb = view.findViewById(R.id.chip_group_wb);
         chipTungsten = view.findViewById(R.id.chip_tungsten);
         chipIncandescent = view.findViewById(R.id.chip_incandescent);
@@ -258,6 +268,10 @@ public class SettingFragment extends Fragment {
      * they'll start actually modifying the frame once implemented.
      */
     private void processFrame(ImageProxy imageProxy) {
+        if (!ImageProcessor.shouldProcessFrame(fpsValue)) {
+            imageProxy.close();
+            return;
+        }
 //        ImageProcessor.applyManualControls(imageProxy, contrastProgress, brightnessProgress,
 //                saturationProgress, isoValue, wbPosition);
 //
@@ -267,6 +281,7 @@ public class SettingFragment extends Fragment {
 //        frame = ImageProcessor.applyBackgroundReplacement(frame, removeBackgroundEnabled,
 //                backgroundOption, customBackgroundUri);
 //        frame = ImageProcessor.applyBlur(frame, blurEnabled, blurIntensity);
+        imageProxy.close();
     }
 
     private void setupBackAndFlip(View view) {
@@ -276,6 +291,7 @@ public class SettingFragment extends Fragment {
             cameraHelper.flip();
             useFrontCamera = cameraHelper.isFrontFacing();
             settingSharePreference.saveCameraFacing(useFrontCamera);
+            refreshFpsRangeForCurrentLens();
         });
     }
 
@@ -328,6 +344,46 @@ public class SettingFragment extends Fragment {
                 applyColorFilter();
             }
         });
+    }
+
+    private void setupFpsSlider() {
+        maxSupportedFps = cameraHelper.getMaxSupportedFps(useFrontCamera);
+        fpsValue = clampFps(fpsValue);
+
+        seekFps.setMax(maxSupportedFps - CameraHelper.MIN_FPS);
+        seekFps.setProgress(fpsValue - CameraHelper.MIN_FPS);
+        tvFpsValue.setText(getString(R.string.fps_value_format, fpsValue));
+
+        seekFps.setOnSeekBarChangeListener(new SimpleSeekBarListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                fpsValue = progress + CameraHelper.MIN_FPS;
+                tvFpsValue.setText(getString(R.string.fps_value_format, fpsValue));
+                if (fromUser) {
+                    applyTargetFps();
+                }
+            }
+        });
+    }
+
+    private void refreshFpsRangeForCurrentLens() {
+        maxSupportedFps = cameraHelper.getMaxSupportedFps(useFrontCamera);
+        fpsValue = clampFps(fpsValue);
+
+        seekFps.setMax(maxSupportedFps - CameraHelper.MIN_FPS);
+        seekFps.setProgress(fpsValue - CameraHelper.MIN_FPS);
+        tvFpsValue.setText(getString(R.string.fps_value_format, fpsValue));
+        applyTargetFps();
+    }
+
+    private int clampFps(int fps) {
+        return Math.max(CameraHelper.MIN_FPS, Math.min(fps, maxSupportedFps));
+    }
+
+    private void applyTargetFps() {
+        if (cameraHelper != null) {
+            cameraHelper.setTargetFps(fpsValue);
+        }
     }
 
     private void setupWhiteBalance() {
@@ -505,7 +561,7 @@ public class SettingFragment extends Fragment {
         btnSave.setOnClickListener(v -> {
             settingSharePreference.save(contrastProgress, brightnessProgress, saturationProgress,
                     isoValue, wbMode, wbPosition, headLockEnabled, removeBackgroundEnabled, chromaColor,
-                    backgroundOption, customBackgroundUri, blurEnabled, blurIntensity);
+                    backgroundOption, customBackgroundUri, blurEnabled, blurIntensity, fpsValue);
             Toast.makeText(requireContext(),"Settings Saved Successfully" , Toast.LENGTH_SHORT).show();
             Navigation.findNavController(view).navigateUp();
         });
@@ -524,9 +580,13 @@ public class SettingFragment extends Fragment {
             customBackgroundUri = savedCustomBackgroundUri;
             blurEnabled = savedBlurEnabled;
             blurIntensity = savedBlurIntensity;
+            fpsValue = clampFps(savedFps);
 
             refreshSmartConfigUi();
+            seekFps.setProgress(fpsValue - CameraHelper.MIN_FPS);
+            tvFpsValue.setText(getString(R.string.fps_value_format, fpsValue));
             applyColorFilter();
+            applyTargetFps();
             Toast.makeText(requireContext(),"Configuration Cancelled" , Toast.LENGTH_SHORT).show();
 
             Navigation.findNavController(view).navigateUp();
@@ -546,19 +606,23 @@ public class SettingFragment extends Fragment {
             customBackgroundUri = null;
             blurEnabled = false;
             blurIntensity = SettingSharePreference.DEFAULT_BLUR_INTENSITY;
+            fpsValue = clampFps(SettingSharePreference.DEFAULT_FPS);
 
             seekContrast.setProgress(contrastProgress);
             seekBrightness.setProgress(brightnessProgress);
             seekSaturation.setProgress(saturationProgress);
             seekIso.setProgress(isoValue - SettingSharePreference.MIN_ISO);
+            seekFps.setProgress(fpsValue - CameraHelper.MIN_FPS);
             tvContrastValue.setText(String.valueOf(contrastProgress));
             tvBrightnessValue.setText(String.valueOf(brightnessProgress));
             tvSaturationValue.setText(String.valueOf(saturationProgress));
             tvIsoValue.setText(getString(R.string.iso_value_format, isoValue));
+            tvFpsValue.setText(getString(R.string.fps_value_format, fpsValue));
             syncWbUiToState();
             refreshSmartConfigUi();
 
             applyColorFilter();
+            applyTargetFps();
         });
     }
 
