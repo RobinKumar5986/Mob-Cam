@@ -255,9 +255,8 @@ public class MobCamFragment extends Fragment {
 
         Bitmap frame = ImageProcessor.applyHeadLock(imageProxy, headLockEnabled);
         imageProxy.close();
-        frame = ImageProcessor.applyBackgroundRemoval(frame, removeBackgroundEnabled, chromaColor);
-        frame = ImageProcessor.applyBackgroundReplacement(frame, removeBackgroundEnabled,
-                backgroundOption, customBackgroundUri);
+        frame = ImageProcessor.applyBackgroundReplacement(requireContext(), frame, removeBackgroundEnabled,
+                backgroundOption, customBackgroundUri, chromaColor);
         frame = ImageProcessor.applyBlur(frame, blurEnabled, blurIntensity);
 
         frameCount.incrementAndGet();

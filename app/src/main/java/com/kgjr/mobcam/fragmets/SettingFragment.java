@@ -137,7 +137,10 @@ public class SettingFragment extends Fragment {
             } catch (SecurityException ignored) {
             }
             customBackgroundUri = uri.toString();
-            selectBackground(BackgroundOption.CUSTOM);
+            backgroundOption = BackgroundOption.CUSTOM;
+            if (backgroundAdapter != null) {
+                backgroundAdapter.setSelected(backgroundOption);
+            }
             refreshBackgroundItems();
         });
     }
@@ -272,16 +275,15 @@ public class SettingFragment extends Fragment {
             imageProxy.close();
             return;
         }
-//        ImageProcessor.applyManualControls(imageProxy, contrastProgress, brightnessProgress,
-//                saturationProgress, isoValue, wbPosition);
-//
-//        Bitmap frame = ImageProcessor.applyHeadLock(imageProxy, headLockEnabled);
-//        imageProxy.close();
-//        frame = ImageProcessor.applyBackgroundRemoval(frame, removeBackgroundEnabled, chromaColor);
-//        frame = ImageProcessor.applyBackgroundReplacement(frame, removeBackgroundEnabled,
-//                backgroundOption, customBackgroundUri);
-//        frame = ImageProcessor.applyBlur(frame, blurEnabled, blurIntensity);
+
+        Bitmap frame = ImageProcessor.applyHeadLock(imageProxy, headLockEnabled);
         imageProxy.close();
+        if (frame == null) {
+            return;
+        }
+        frame = ImageProcessor.applyBackgroundReplacement(requireContext(), frame, removeBackgroundEnabled,
+                backgroundOption, customBackgroundUri, chromaColor);
+        frame = ImageProcessor.applyBlur(frame, blurEnabled, blurIntensity);
     }
 
     private void setupBackAndFlip(View view) {
@@ -522,8 +524,9 @@ public class SettingFragment extends Fragment {
         backgroundAdapter.setSelected(backgroundOption);
     }
 
+    /** Tapping the already-selected background deselects it, falling back to the chroma color. */
     private void selectBackground(BackgroundOption option) {
-        backgroundOption = option;
+        backgroundOption = (backgroundOption == option) ? null : option;
         if (backgroundAdapter != null) {
             backgroundAdapter.setSelected(backgroundOption);
         }
@@ -602,7 +605,7 @@ public class SettingFragment extends Fragment {
             headLockEnabled = false;
             removeBackgroundEnabled = false;
             chromaColor = SettingSharePreference.DEFAULT_CHROMA_COLOR;
-            backgroundOption = BackgroundOption.BG1;
+            backgroundOption = null;
             customBackgroundUri = null;
             blurEnabled = false;
             blurIntensity = SettingSharePreference.DEFAULT_BLUR_INTENSITY;
@@ -642,6 +645,7 @@ public class SettingFragment extends Fragment {
         if (cameraHelper != null) {
             cameraHelper.stop();
         }
+        ImageProcessor.releaseSegmenter();
     }
 
     private abstract static class SimpleSeekBarListener implements SeekBar.OnSeekBarChangeListener {

@@ -84,6 +84,9 @@ public class SettingSharePreference {
 
     public BackgroundOption getBackgroundOption() {
         String name = preferences.getString(KEY_BACKGROUND_OPTION, BackgroundOption.BG1.name());
+        if (name == null || name.isEmpty()) {
+            return null;
+        }
         return BackgroundOption.valueOf(name);
     }
 
@@ -117,7 +120,7 @@ public class SettingSharePreference {
                 .putBoolean(KEY_HEAD_LOCK, headLockEnabled)
                 .putBoolean(KEY_REMOVE_BACKGROUND, removeBackgroundEnabled)
                 .putInt(KEY_CHROMA_COLOR, chromaColor)
-                .putString(KEY_BACKGROUND_OPTION, backgroundOption.name())
+                .putString(KEY_BACKGROUND_OPTION, backgroundOption != null ? backgroundOption.name() : "")
                 .putBoolean(KEY_BLUR_ENABLED, blurEnabled)
                 .putInt(KEY_BLUR_INTENSITY, blurIntensity)
                 .putInt(KEY_TARGET_FPS, targetFps);
