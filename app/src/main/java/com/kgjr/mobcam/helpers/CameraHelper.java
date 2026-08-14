@@ -46,7 +46,7 @@ public class CameraHelper {
 
     private ProcessCameraProvider cameraProvider;
     private boolean isCameraRunning = false;
-    private int lensFacing = CameraSelector.LENS_FACING_BACK;
+    private int lensFacing = CameraSelector.LENS_FACING_FRONT;
     private int targetFps = 0;
 
     public CameraHelper(Context context, LifecycleOwner lifecycleOwner, PreviewView previewView,

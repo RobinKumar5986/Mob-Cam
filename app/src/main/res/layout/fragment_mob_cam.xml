@@ -6,6 +6,7 @@
     android:background="@color/mobcam_primary_dark"
     xmlns:tools="http://schemas.android.com/tools"
     tools:context=".fragmets.MobCamFragment">
+
     <View
         android:id="@+id/view_dim_overlay"
         android:layout_width="match_parent"
@@ -28,8 +29,8 @@
         android:layout_alignParentStart="true"
         android:layout_margin="16dp"
         android:contentDescription="@string/info"
-        android:src="@drawable/question"
-        />
+        android:src="@drawable/question" />
+
     <ImageView
         android:id="@+id/btn_setting"
         android:layout_width="28dp"
@@ -39,8 +40,7 @@
         android:contentDescription="@string/info"
         android:src="@drawable/setting"
         app:tint="@color/white"
-        android:layout_below="@id/btn_help"
-        />
+        android:layout_below="@id/btn_help" />
 
     <ImageView
         android:id="@+id/btn_flip_cam"
@@ -79,6 +79,31 @@
         android:textStyle="bold"
         android:padding="6dp"
         android:background="#66000000" />
+
+    <TextView
+        android:id="@+id/btn_use_pc"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_below="@id/btn_dim"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="16dp"
+        android:text="Use PC"
+        android:textColor="@color/white"
+        android:textStyle="bold"
+        android:padding="6dp"
+        android:background="#66000000" />
+
+    <TextView
+        android:id="@+id/tv_pc_status"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_below="@id/btn_use_pc"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="6dp"
+        android:text=""
+        android:textColor="#AAFFFFFF"
+        android:textSize="10sp" />
+
     <TextView
         android:id="@+id/tv_fps"
         android:layout_width="wrap_content"
@@ -89,7 +114,5 @@
         android:text="0 FPS"
         android:textColor="#AAFFFFFF"
         android:textSize="10sp" />
-
-
 
 </RelativeLayout>

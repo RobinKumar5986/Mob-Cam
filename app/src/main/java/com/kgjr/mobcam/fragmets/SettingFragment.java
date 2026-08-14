@@ -1,9 +1,7 @@
 package com.kgjr.mobcam.fragmets;
 
-import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.net.Uri;
 import android.os.Bundle;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -266,24 +264,15 @@ public class SettingFragment extends Fragment {
     }
 
     /**
-     * Runs every camera frame through the smart-config effect pipeline.
-     * Each stage is currently a pass-through (see ImageProcessor) —
-     * they'll start actually modifying the frame once implemented.
+     * Releases each analysed frame without processing it.
+     *
+     * The colour controls are previewed through the hardware layer filter on the
+     * PreviewView, and the effect stages produce a Bitmap this screen never
+     * displays, so running them here would load the segmentation model and burn
+     * CPU for a result that is thrown away.
      */
     private void processFrame(ImageProxy imageProxy) {
-        if (!ImageProcessor.shouldProcessFrame(fpsValue)) {
-            imageProxy.close();
-            return;
-        }
-
-        Bitmap frame = ImageProcessor.applyHeadLock(imageProxy, headLockEnabled);
         imageProxy.close();
-        if (frame == null) {
-            return;
-        }
-        frame = ImageProcessor.applyBackgroundReplacement(requireContext(), frame, removeBackgroundEnabled,
-                backgroundOption, customBackgroundUri, chromaColor);
-        frame = ImageProcessor.applyBlur(frame, blurEnabled, blurIntensity);
     }
 
     private void setupBackAndFlip(View view) {
@@ -431,9 +420,19 @@ public class SettingFragment extends Fragment {
         if (SettingSharePreference.WB_MODE_MANUAL.equals(wbMode)) {
             chipGroupWb.clearCheck();
         } else {
-            chipForPreset(WhiteBalancePreset.valueOf(wbMode)).setChecked(true);
+            chipForPreset(presetOrManual(wbMode)).setChecked(true);
         }
         suppressWbEvents = false;
+    }
+
+    /** Parses a stored white balance mode, tolerating a value we no longer ship. */
+    private WhiteBalancePreset presetOrManual(String mode) {
+        try {
+            return WhiteBalancePreset.valueOf(mode);
+        } catch (IllegalArgumentException | NullPointerException e) {
+            wbMode = SettingSharePreference.WB_MODE_MANUAL;
+            return WhiteBalancePreset.SUNNY;
+        }
     }
 
     private Chip chipForPreset(WhiteBalancePreset preset) {
@@ -561,13 +560,7 @@ public class SettingFragment extends Fragment {
     }
 
     private void setupActionButtons(View view) {
-        btnSave.setOnClickListener(v -> {
-            settingSharePreference.save(contrastProgress, brightnessProgress, saturationProgress,
-                    isoValue, wbMode, wbPosition, headLockEnabled, removeBackgroundEnabled, chromaColor,
-                    backgroundOption, customBackgroundUri, blurEnabled, blurIntensity, fpsValue);
-            Toast.makeText(requireContext(),"Settings Saved Successfully" , Toast.LENGTH_SHORT).show();
-            Navigation.findNavController(view).navigateUp();
-        });
+        btnSave.setOnClickListener(v -> saveAndClose(view));
 
         btnCancel.setOnClickListener(v -> {
             contrastProgress = savedContrast;
@@ -590,7 +583,7 @@ public class SettingFragment extends Fragment {
             tvFpsValue.setText(getString(R.string.fps_value_format, fpsValue));
             applyColorFilter();
             applyTargetFps();
-            Toast.makeText(requireContext(),"Configuration Cancelled" , Toast.LENGTH_SHORT).show();
+            Toast.makeText(requireContext(), "Configuration Cancelled", Toast.LENGTH_SHORT).show();
 
             Navigation.findNavController(view).navigateUp();
         });
@@ -629,6 +622,39 @@ public class SettingFragment extends Fragment {
         });
     }
 
+    /** Writes every setting to disk, then leaves the screen only if that worked. */
+    private void saveAndClose(View view) {
+        boolean written = settingSharePreference.save(
+                contrastProgress, brightnessProgress, saturationProgress, isoValue,
+                wbMode, wbPosition, headLockEnabled, removeBackgroundEnabled, chromaColor,
+                backgroundOption, customBackgroundUri, blurEnabled, blurIntensity, fpsValue);
+        settingSharePreference.saveCameraFacing(useFrontCamera);
+
+        if (!written) {
+            Toast.makeText(requireContext(), "Could not save settings", Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        // Keep the snapshot in step so a later Cancel does not roll back what was saved.
+        savedContrast = contrastProgress;
+        savedBrightness = brightnessProgress;
+        savedSaturation = saturationProgress;
+        savedIso = isoValue;
+        savedWbMode = wbMode;
+        savedWbPosition = wbPosition;
+        savedHeadLock = headLockEnabled;
+        savedRemoveBackground = removeBackgroundEnabled;
+        savedChromaColor = chromaColor;
+        savedBackgroundOption = backgroundOption;
+        savedCustomBackgroundUri = customBackgroundUri;
+        savedBlurEnabled = blurEnabled;
+        savedBlurIntensity = blurIntensity;
+        savedFps = fpsValue;
+
+        Toast.makeText(requireContext(), "Settings Saved Successfully", Toast.LENGTH_SHORT).show();
+        Navigation.findNavController(view).navigateUp();
+    }
+
     private void applyColorFilter() {
         if (previewView == null) {
             return;
@@ -645,6 +671,11 @@ public class SettingFragment extends Fragment {
         if (cameraHelper != null) {
             cameraHelper.stop();
         }
+        if (analysisExecutor != null) {
+            analysisExecutor.shutdown();
+        }
+        // Only the segmenter is released here: it is recreated on demand, while the
+        // head-lock detector is shared process-wide and cannot be reopened.
         ImageProcessor.releaseSegmenter();
     }
 

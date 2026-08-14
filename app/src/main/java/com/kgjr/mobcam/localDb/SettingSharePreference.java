@@ -24,6 +24,7 @@ public class SettingSharePreference {
     private static final String KEY_BLUR_ENABLED = "blur_enabled";
     private static final String KEY_BLUR_INTENSITY = "blur_intensity";
     private static final String KEY_TARGET_FPS = "target_fps";
+    private static final String KEY_USE_PC = "use_pc";
 
     public static final int DEFAULT_VALUE = 100;
     public static final int MIN_ISO = 100;
@@ -106,10 +107,19 @@ public class SettingSharePreference {
         return preferences.getInt(KEY_TARGET_FPS, DEFAULT_FPS);
     }
 
-    public void save(int contrast, int brightness, int saturation, int iso, String wbMode, int wbPosition,
-                     boolean headLockEnabled, boolean removeBackgroundEnabled, int chromaColor,
-                     BackgroundOption backgroundOption, String customBackgroundUri,
-                     boolean blurEnabled, int blurIntensity, int targetFps) {
+    /** True when frame processing is delegated to the desktop application. */
+    public boolean isUsePcEnabled() {
+        return preferences.getBoolean(KEY_USE_PC, false);
+    }
+
+    /**
+     * Writes every setting. Uses commit() rather than apply() so the values are
+     * on disk before the caller navigates away or the process goes down.
+     */
+    public boolean save(int contrast, int brightness, int saturation, int iso, String wbMode, int wbPosition,
+                        boolean headLockEnabled, boolean removeBackgroundEnabled, int chromaColor,
+                        BackgroundOption backgroundOption, String customBackgroundUri,
+                        boolean blurEnabled, int blurIntensity, int targetFps) {
         SharedPreferences.Editor editor = preferences.edit()
                 .putInt(KEY_CONTRAST, contrast)
                 .putInt(KEY_BRIGHTNESS, brightness)
@@ -131,7 +141,7 @@ public class SettingSharePreference {
             editor.remove(KEY_CUSTOM_BACKGROUND_URI);
         }
 
-        editor.apply();
+        return editor.commit();
     }
 
     public void saveCameraFacing(boolean useFrontCamera) {
@@ -140,4 +150,10 @@ public class SettingSharePreference {
                 .apply();
     }
 
+    /** Persists the Use PC toggle so the mode survives app restarts. */
+    public void saveUsePc(boolean usePc) {
+        preferences.edit()
+                .putBoolean(KEY_USE_PC, usePc)
+                .commit();
+    }
 }

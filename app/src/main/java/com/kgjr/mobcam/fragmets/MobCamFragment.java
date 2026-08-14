@@ -2,6 +2,7 @@ package com.kgjr.mobcam.fragmets;
 
 import android.Manifest;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Paint;
@@ -30,13 +31,18 @@ import android.widget.TextView;
 import com.kgjr.mobcam.R;
 import com.kgjr.mobcam.helpers.BackgroundOption;
 import com.kgjr.mobcam.helpers.CameraHelper;
+import com.kgjr.mobcam.helpers.ConfigPayload;
+import com.kgjr.mobcam.helpers.FrameRateLimiter;
 import com.kgjr.mobcam.helpers.FrameStreamer;
 import com.kgjr.mobcam.helpers.ImageProcessor;
+import com.kgjr.mobcam.helpers.RawFrameEncoder;
 import com.kgjr.mobcam.localDb.SettingSharePreference;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class MobCamFragment extends Fragment {
 
@@ -49,6 +55,8 @@ public class MobCamFragment extends Fragment {
     private ImageView btnHelp;
     private ImageView btnFlipCam, btnSetting;
     private TextView btnDim;
+    private TextView btnUsePc;
+    private TextView tvPcStatus;
     private TextView tvFps;
     private View dimOverlay;
 
@@ -57,6 +65,7 @@ public class MobCamFragment extends Fragment {
 
     private FrameStreamer frameStreamer;
     private ExecutorService analysisExecutor;
+    private ExecutorService configExecutor;
     private SettingSharePreference settingSharePreference;
 
     private int contrastProgress;
@@ -74,21 +83,22 @@ public class MobCamFragment extends Fragment {
     private boolean blurEnabled;
     private int blurIntensity;
 
+    private boolean usePcEnabled;
+    private int lastFrameWidth;
+    private int lastFrameHeight;
+    private boolean frameSizeReported;
+
     private boolean isScreenDimmed = false;
     private GestureDetector doubleTapDetector;
 
+    private final FrameRateLimiter frameRateLimiter = new FrameRateLimiter();
     private final AtomicInteger frameCount = new AtomicInteger(0);
+    private final AtomicLong encodeNanos = new AtomicLong(0);
     private final Handler fpsHandler = new Handler(Looper.getMainLooper());
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private Runnable fpsRunnable;
 
     NavController navController;
-
-    @Override
-    public void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        frameStreamer = new FrameStreamer();
-        analysisExecutor = Executors.newSingleThreadExecutor();
-    }
 
     @Override
     public View onCreateView(LayoutInflater inflater, ViewGroup container,
@@ -96,11 +106,23 @@ public class MobCamFragment extends Fragment {
         return inflater.inflate(R.layout.fragment_mob_cam, container, false);
     }
 
+    /**
+     * Everything backed by a thread or a socket is created here, not in onCreate.
+     * Navigating to Settings destroys this view but keeps the fragment instance,
+     * so onViewCreated runs again on the same object; anything created once in
+     * onCreate would still be the released copy from the previous view.
+     */
     @Override
     public void onViewCreated(@NonNull View view, Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
+        analysisExecutor = Executors.newSingleThreadExecutor();
+        configExecutor = Executors.newSingleThreadExecutor();
+        frameStreamer = new FrameStreamer();
+        frameStreamer.setListener(streamerListener);
+
         settingSharePreference = new SettingSharePreference(requireContext());
+        usePcEnabled = settingSharePreference.isUsePcEnabled();
 
         previewView = view.findViewById(R.id.preview_view);
         previewView.setScaleType(PreviewView.ScaleType.FIT_CENTER);
@@ -111,6 +133,8 @@ public class MobCamFragment extends Fragment {
         btnFlipCam = view.findViewById(R.id.btn_flip_cam);
         btnSetting = view.findViewById(R.id.btn_setting);
         btnDim = view.findViewById(R.id.btn_dim);
+        btnUsePc = view.findViewById(R.id.btn_use_pc);
+        tvPcStatus = view.findViewById(R.id.tv_pc_status);
         tvFps = view.findViewById(R.id.tv_fps);
         dimOverlay = view.findViewById(R.id.view_dim_overlay);
 
@@ -128,15 +152,21 @@ public class MobCamFragment extends Fragment {
         });
 
         btnHelp.setOnClickListener(v -> showUsbDebuggingHelp());
-
-        btnFlipCam.setOnClickListener(v -> cameraHelper.flip());
-
+        btnFlipCam.setOnClickListener(v -> {
+            cameraHelper.flip();
+            frameRateLimiter.reset();
+        });
         btnSetting.setOnClickListener(v -> navigateToSettings());
+        btnUsePc.setOnClickListener(v -> toggleUsePc());
 
         setupDimFeature();
         setupFpsCounter();
+        refreshUsePcUi();
 
-        requireActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (getActivity() != null) {
+            getActivity().getWindow()
+                    .addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
 
         requestCameraPermissionAndStart();
     }
@@ -146,6 +176,81 @@ public class MobCamFragment extends Fragment {
         super.onResume();
         loadSmartConfigSettings();
         applyPreviewColorFilter();
+        // Settings may have changed while away, so drop any stream and let the
+        // next start perform a fresh handshake with the new values.
+        stopMobCam();
+    }
+
+    /** Flips between phone-side and PC-side processing and remembers the choice. */
+    private void toggleUsePc() {
+        usePcEnabled = !usePcEnabled;
+        settingSharePreference.saveUsePc(usePcEnabled);
+        refreshUsePcUi();
+        applyPreviewColorFilter();
+        frameRateLimiter.reset();
+
+        if (usePcEnabled) {
+            releasePhoneAiModels();
+        }
+        if (isMobCamRunning) {
+            frameSizeReported = false;
+            pushConfigToDesktop();
+        }
+    }
+
+    private void refreshUsePcUi() {
+        if (btnUsePc == null) {
+            return;
+        }
+        btnUsePc.setText(usePcEnabled ? "Using PC" : "Use PC");
+        btnUsePc.setBackgroundColor(usePcEnabled ? 0xCC00B140 : 0x66000000);
+        if (!isMobCamRunning && tvPcStatus != null) {
+            tvPcStatus.setText(usePcEnabled ? "PC will process frames" : "Phone processes frames");
+        }
+    }
+
+    /**
+     * Frees the on-device segmentation model, which PC mode never needs.
+     * Head-lock is only reset, not released: its detector is a static field that
+     * cannot be recreated once closed, so releasing it would break head-lock for
+     * the rest of the process.
+     */
+    private void releasePhoneAiModels() {
+        ImageProcessor.releaseSegmenter();
+        ImageProcessor.resetHeadLock();
+    }
+
+    private final FrameStreamer.Listener streamerListener = new FrameStreamer.Listener() {
+        @Override
+        public void onClientConnected(String address) {
+            postStatus("Desktop connected, handshaking...");
+        }
+
+        @Override
+        public void onReady(String mode, int outputWidth, int outputHeight, String aiStatus) {
+            String size = outputWidth > 0 ? outputWidth + "x" + outputHeight : "";
+            String detail = aiStatus == null || aiStatus.isEmpty() ? "" : " - " + aiStatus;
+            postStatus("Streaming (" + mode + ") " + size + detail);
+        }
+
+        @Override
+        public void onHandshakeTimeout() {
+            postStatus("No desktop ACK, streaming anyway");
+        }
+
+        @Override
+        public void onClientDisconnected() {
+            postStatus("Desktop disconnected");
+        }
+    };
+
+    /** Updates the status line only while the view is still alive. */
+    private void postStatus(String message) {
+        uiHandler.post(() -> {
+            if (tvPcStatus != null && isAdded()) {
+                tvPcStatus.setText(message);
+            }
+        });
     }
 
     private void setupDimFeature() {
@@ -173,23 +278,29 @@ public class MobCamFragment extends Fragment {
     }
 
     private void dimScreen() {
+        if (getActivity() == null) {
+            return;
+        }
         dimOverlay.setVisibility(View.VISIBLE);
         dimOverlay.bringToFront();
 
-        WindowManager.LayoutParams params = requireActivity().getWindow().getAttributes();
+        WindowManager.LayoutParams params = getActivity().getWindow().getAttributes();
         params.screenBrightness = DIM_BRIGHTNESS;
-        requireActivity().getWindow().setAttributes(params);
+        getActivity().getWindow().setAttributes(params);
 
         isScreenDimmed = true;
         btnDim.setText("Dimmed");
     }
 
     private void brightenScreen() {
+        if (getActivity() == null) {
+            return;
+        }
         dimOverlay.setVisibility(View.GONE);
 
-        WindowManager.LayoutParams params = requireActivity().getWindow().getAttributes();
+        WindowManager.LayoutParams params = getActivity().getWindow().getAttributes();
         params.screenBrightness = DEFAULT_BRIGHTNESS;
-        requireActivity().getWindow().setAttributes(params);
+        getActivity().getWindow().setAttributes(params);
 
         isScreenDimmed = false;
         btnDim.setText("Dim");
@@ -200,8 +311,11 @@ public class MobCamFragment extends Fragment {
             @Override
             public void run() {
                 int fps = frameCount.getAndSet(0);
+                long nanos = encodeNanos.getAndSet(0);
                 if (tvFps != null) {
-                    tvFps.setText(fps + " FPS");
+                    String detail = fps > 0 && nanos > 0
+                            ? "  " + (nanos / fps / 1_000_000L) + " ms/frame" : "";
+                    tvFps.setText(fps + " FPS" + detail);
                 }
                 fpsHandler.postDelayed(this, 1000);
             }
@@ -225,13 +339,26 @@ public class MobCamFragment extends Fragment {
         blurEnabled = settingSharePreference.isBlurEnabled();
         blurIntensity = settingSharePreference.getBlurIntensity();
 
+        usePcEnabled = settingSharePreference.isUsePcEnabled();
+
         if (cameraHelper != null) {
             cameraHelper.setTargetFps(targetFps);
         }
     }
 
+    /**
+     * Applies the colour controls to the local preview.
+     *
+     * Skipped in PC mode: the desktop applies the colour pass there, and a
+     * hardware layer with a colour matrix costs a full-screen GPU pass on every
+     * frame for no benefit.
+     */
     private void applyPreviewColorFilter() {
         if (previewView == null) {
+            return;
+        }
+        if (usePcEnabled) {
+            previewView.setLayerType(View.LAYER_TYPE_NONE, null);
             return;
         }
         Paint paint = ImageProcessor.buildFilterPaint(contrastProgress, brightnessProgress,
@@ -239,14 +366,24 @@ public class MobCamFragment extends Fragment {
         previewView.setLayerType(View.LAYER_TYPE_HARDWARE, paint);
     }
 
+    /**
+     * Per-frame entry point. In PC mode the frame is only made upright and
+     * compressed; every effect is applied by the desktop instead.
+     */
     private void onFrameAvailable(ImageProxy imageProxy) {
-        if (!isMobCamRunning) {
+        FrameStreamer streamer = frameStreamer;
+        if (!isMobCamRunning || streamer == null) {
             imageProxy.close();
             return;
         }
 
-        if (!ImageProcessor.shouldProcessFrame(targetFps)) {
+        if (!frameRateLimiter.allow(targetFps)) {
             imageProxy.close();
+            return;
+        }
+
+        if (usePcEnabled) {
+            streamRawFrame(imageProxy, streamer);
             return;
         }
 
@@ -255,12 +392,47 @@ public class MobCamFragment extends Fragment {
 
         Bitmap frame = ImageProcessor.applyHeadLock(imageProxy, headLockEnabled);
         imageProxy.close();
-        frame = ImageProcessor.applyBackgroundReplacement(requireContext(), frame, removeBackgroundEnabled,
+        if (frame == null) {
+            return;
+        }
+
+        Context context = getContext();
+        if (context == null) {
+            return;
+        }
+        frame = ImageProcessor.applyBackgroundReplacement(context, frame, removeBackgroundEnabled,
                 backgroundOption, customBackgroundUri, chromaColor);
         frame = ImageProcessor.applyBlur(frame, blurEnabled, blurIntensity);
 
         frameCount.incrementAndGet();
-        frameStreamer.sendFrame(ImageProcessor.bitmapToJpeg(frame));
+        streamer.sendFrame(ImageProcessor.bitmapToJpeg(frame));
+    }
+
+    private void streamRawFrame(ImageProxy imageProxy, FrameStreamer streamer) {
+        lastFrameWidth = imageProxy.getWidth();
+        lastFrameHeight = imageProxy.getHeight();
+
+        long started = System.nanoTime();
+        byte[] jpeg = RawFrameEncoder.encode(imageProxy, RawFrameEncoder.DEFAULT_QUALITY,
+                RawFrameEncoder.NO_LIMIT);
+        encodeNanos.addAndGet(System.nanoTime() - started);
+        imageProxy.close();
+        if (jpeg == null) {
+            return;
+        }
+
+        frameCount.incrementAndGet();
+        streamer.sendFrame(jpeg);
+        reportFrameSizeOnce(streamer);
+    }
+
+    /** Tells the desktop the real capture size once it is known. */
+    private void reportFrameSizeOnce(FrameStreamer streamer) {
+        if (frameSizeReported || !streamer.isReady()) {
+            return;
+        }
+        frameSizeReported = true;
+        streamer.sendSettings(ConfigPayload.frameSizeJson(lastFrameWidth, lastFrameHeight));
     }
 
     private void navigateToSettings() {
@@ -289,24 +461,88 @@ public class MobCamFragment extends Fragment {
     };
 
     private void startMobCam() {
+        if (frameStreamer == null || cameraHelper == null) {
+            return;
+        }
         loadSmartConfigSettings();
         applyPreviewColorFilter();
         if (!cameraHelper.isRunning()) {
             cameraHelper.start(cameraStartListener);
         }
-        frameStreamer.start();
+        if (usePcEnabled) {
+            releasePhoneAiModels();
+        }
+
+        frameRateLimiter.reset();
+        encodeNanos.set(0);
+        frameSizeReported = false;
         isMobCamRunning = true;
         btnMobCam.setText("Stop Mob Cam");
+        tvPcStatus.setText("Waiting for the desktop app...");
+
+        buildConfigAsync(payload -> {
+            FrameStreamer streamer = frameStreamer;
+            if (streamer != null) {
+                streamer.setConfig(payload);
+                streamer.start(payload);
+            }
+        });
     }
 
+    private void pushConfigToDesktop() {
+        buildConfigAsync(payload -> {
+            FrameStreamer streamer = frameStreamer;
+            if (streamer != null) {
+                streamer.updateConfig(payload);
+            }
+        });
+    }
+
+    /**
+     * Builds the handshake payload off the main thread; it decodes a bitmap.
+     * The context and preferences are captured before handing over, because the
+     * fragment may already be detached by the time the worker runs.
+     */
+    private void buildConfigAsync(ConfigConsumer consumer) {
+        ExecutorService executor = configExecutor;
+        Context context = getContext();
+        if (executor == null || executor.isShutdown() || context == null) {
+            return;
+        }
+
+        final Context appContext = context.getApplicationContext();
+        final SettingSharePreference prefs = settingSharePreference;
+        final boolean usePc = usePcEnabled;
+        final int width = lastFrameWidth;
+        final int height = lastFrameHeight;
+
+        try {
+            executor.execute(() -> consumer.accept(
+                    ConfigPayload.build(appContext, prefs, usePc, width, height)));
+        } catch (RejectedExecutionException ignored) {
+        }
+    }
+
+    private interface ConfigConsumer {
+        void accept(ConfigPayload payload);
+    }
+
+    /** Stops streaming and resets the controls. Safe to call when already stopped. */
     private void stopMobCam() {
-        frameStreamer.stop();
+        if (frameStreamer != null) {
+            frameStreamer.stop();
+        }
         isMobCamRunning = false;
-        btnMobCam.setText("Start Mob Cam");
         frameCount.set(0);
+        encodeNanos.set(0);
+        frameRateLimiter.reset();
+        if (btnMobCam != null) {
+            btnMobCam.setText("Start Mob Cam");
+        }
         if (tvFps != null) {
             tvFps.setText("0 FPS");
         }
+        refreshUsePcUi();
     }
 
     private void showUsbDebuggingHelp() {
@@ -328,7 +564,8 @@ public class MobCamFragment extends Fragment {
                                            @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == CAMERA_REQUEST_CODE && grantResults.length > 0
-                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                && cameraHelper != null) {
             cameraHelper.start(cameraStartListener);
         }
     }
@@ -336,14 +573,42 @@ public class MobCamFragment extends Fragment {
     @Override
     public void onDestroyView() {
         super.onDestroyView();
-        frameStreamer.stop();
+        isMobCamRunning = false;
+
+        if (frameStreamer != null) {
+            frameStreamer.setListener(null);
+            frameStreamer.release();
+            frameStreamer = null;
+        }
         if (cameraHelper != null) {
             cameraHelper.stop();
+            cameraHelper = null;
         }
+        if (analysisExecutor != null) {
+            analysisExecutor.shutdown();
+            analysisExecutor = null;
+        }
+        if (configExecutor != null) {
+            configExecutor.shutdown();
+            configExecutor = null;
+        }
+
         fpsHandler.removeCallbacks(fpsRunnable);
-        requireActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if (isScreenDimmed) {
-            brightenScreen();
+        uiHandler.removeCallbacksAndMessages(null);
+
+        if (getActivity() != null) {
+            getActivity().getWindow()
+                    .clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (isScreenDimmed) {
+                brightenScreen();
+            }
         }
+        isScreenDimmed = false;
+
+        previewView = null;
+        btnMobCam = null;
+        btnUsePc = null;
+        tvPcStatus = null;
+        tvFps = null;
     }
 }
