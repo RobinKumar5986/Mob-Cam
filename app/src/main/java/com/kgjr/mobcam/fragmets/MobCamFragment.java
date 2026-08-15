@@ -27,8 +27,11 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.kgjr.mobcam.R;
+import com.kgjr.mobcam.helpers.AudioFormatOption;
+import com.kgjr.mobcam.helpers.AudioStreamer;
 import com.kgjr.mobcam.helpers.BackgroundOption;
 import com.kgjr.mobcam.helpers.CameraHelper;
 import com.kgjr.mobcam.helpers.ConfigPayload;
@@ -47,6 +50,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public class MobCamFragment extends Fragment {
 
     private static final int CAMERA_REQUEST_CODE = 100;
+    private static final int AUDIO_REQUEST_CODE = 101;
     private static final float DIM_BRIGHTNESS = 0.01f;
     private static final float DEFAULT_BRIGHTNESS = -1f;
 
@@ -54,9 +58,11 @@ public class MobCamFragment extends Fragment {
     private Button btnMobCam;
     private ImageView btnHelp;
     private ImageView btnFlipCam, btnSetting;
+    private ImageView btnMic;
     private TextView btnDim;
     private TextView btnUsePc;
     private TextView tvPcStatus;
+    private TextView tvMicStatus;
     private TextView tvFps;
     private View dimOverlay;
 
@@ -64,6 +70,7 @@ public class MobCamFragment extends Fragment {
     private boolean isMobCamRunning = false;
 
     private FrameStreamer frameStreamer;
+    private AudioStreamer audioStreamer;
     private ExecutorService analysisExecutor;
     private ExecutorService configExecutor;
     private SettingSharePreference settingSharePreference;
@@ -84,6 +91,8 @@ public class MobCamFragment extends Fragment {
     private int blurIntensity;
 
     private boolean usePcEnabled;
+    private boolean micEnabled;
+    private AudioFormatOption audioFormat;
     private int lastFrameWidth;
     private int lastFrameHeight;
     private boolean frameSizeReported;
@@ -121,8 +130,14 @@ public class MobCamFragment extends Fragment {
         frameStreamer = new FrameStreamer();
         frameStreamer.setListener(streamerListener);
 
+        audioStreamer = new AudioStreamer();
+        audioStreamer.setListener(audioListener);
+
         settingSharePreference = new SettingSharePreference(requireContext());
         usePcEnabled = settingSharePreference.isUsePcEnabled();
+        micEnabled = settingSharePreference.isMicEnabled();
+        audioFormat = settingSharePreference.getAudioFormat();
+        audioStreamer.setFormat(audioFormat);
 
         previewView = view.findViewById(R.id.preview_view);
         previewView.setScaleType(PreviewView.ScaleType.FIT_CENTER);
@@ -132,9 +147,11 @@ public class MobCamFragment extends Fragment {
         btnHelp = view.findViewById(R.id.btn_help);
         btnFlipCam = view.findViewById(R.id.btn_flip_cam);
         btnSetting = view.findViewById(R.id.btn_setting);
+        btnMic = view.findViewById(R.id.btn_mic);
         btnDim = view.findViewById(R.id.btn_dim);
         btnUsePc = view.findViewById(R.id.btn_use_pc);
         tvPcStatus = view.findViewById(R.id.tv_pc_status);
+        tvMicStatus = view.findViewById(R.id.tv_mic_status);
         tvFps = view.findViewById(R.id.tv_fps);
         dimOverlay = view.findViewById(R.id.view_dim_overlay);
 
@@ -159,9 +176,16 @@ public class MobCamFragment extends Fragment {
         btnSetting.setOnClickListener(v -> navigateToSettings());
         btnUsePc.setOnClickListener(v -> toggleUsePc());
 
+        btnMic.setOnClickListener(v -> toggleMic());
+        btnMic.setOnLongClickListener(v -> {
+            showAudioFormatDialog();
+            return true;
+        });
+
         setupDimFeature();
         setupFpsCounter();
         refreshUsePcUi();
+        refreshMicUi();
 
         if (getActivity() != null) {
             getActivity().getWindow()
@@ -207,6 +231,128 @@ public class MobCamFragment extends Fragment {
         if (!isMobCamRunning && tvPcStatus != null) {
             tvPcStatus.setText(usePcEnabled ? "PC will process frames" : "Phone processes frames");
         }
+    }
+
+    // ------------------------------------------------------------------ mic
+
+    /**
+     * The mic button records intent only. Audio actually starts with Start Mob
+     * Cam, and toggling mid-stream starts or stops the audio socket without
+     * touching the video one.
+     */
+    private void toggleMic() {
+        if (!micEnabled && !hasAudioPermission()) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},
+                    AUDIO_REQUEST_CODE);
+            return;
+        }
+
+        micEnabled = !micEnabled;
+        settingSharePreference.saveMicEnabled(micEnabled);
+        refreshMicUi();
+
+        if (!isMobCamRunning || audioStreamer == null) {
+            return;
+        }
+        if (micEnabled) {
+            startAudioStream();
+        } else {
+            audioStreamer.stop();
+        }
+    }
+
+    private void refreshMicUi() {
+        if (btnMic == null) {
+            return;
+        }
+        btnMic.setImageResource(micEnabled ? R.drawable.mic_on : R.drawable.mic_off);
+        btnMic.setBackgroundColor(micEnabled ? 0xCC00B140 : 0x66000000);
+        if (tvMicStatus != null && !isMobCamRunning) {
+            tvMicStatus.setText(micEnabled ? audioFormat.label : "");
+        }
+    }
+
+    /**
+     * Lets the user pick the capture format. Offered as a long-press on the mic
+     * button rather than a Settings row, so the whole audio control lives in one
+     * place. Changing it mid-stream restarts only the audio socket, because the
+     * desktop opens its output device to match the announced format.
+     */
+    private void showAudioFormatDialog() {
+        AudioFormatOption[] options = AudioFormatOption.values();
+        int current = audioFormat.ordinal();
+
+        new AlertDialog.Builder(requireContext())
+                .setTitle("Microphone format")
+                .setSingleChoiceItems(AudioFormatOption.labels(), current, (dialog, which) -> {
+                    dialog.dismiss();
+                    applyAudioFormat(options[which]);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void applyAudioFormat(AudioFormatOption option) {
+        if (option == audioFormat) {
+            return;
+        }
+        audioFormat = option;
+        settingSharePreference.saveAudioFormat(option);
+
+        boolean restart = isMobCamRunning && micEnabled && audioStreamer != null;
+        if (restart) {
+            audioStreamer.stop();
+        }
+        if (audioStreamer != null) {
+            audioStreamer.setFormat(option);
+        }
+        if (restart) {
+            startAudioStream();
+        }
+        refreshMicUi();
+        postMicStatus(option.label);
+    }
+
+    private void startAudioStream() {
+        if (audioStreamer == null || audioStreamer.isReleased()) {
+            return;
+        }
+        if (!hasAudioPermission()) {
+            postMicStatus("Mic permission denied");
+            return;
+        }
+        audioStreamer.setFormat(audioFormat);
+        audioStreamer.start();
+    }
+
+    private boolean hasAudioPermission() {
+        return ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private final AudioStreamer.Listener audioListener = new AudioStreamer.Listener() {
+        @Override
+        public void onStatus(String message) {
+            postMicStatus(message);
+        }
+
+        @Override
+        public void onError(String message) {
+            postMicStatus(message);
+            uiHandler.post(() -> {
+                if (isAdded()) {
+                    Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+    };
+
+    private void postMicStatus(String message) {
+        uiHandler.post(() -> {
+            if (tvMicStatus != null && isAdded()) {
+                tvMicStatus.setText(message);
+            }
+        });
     }
 
     /**
@@ -340,6 +486,8 @@ public class MobCamFragment extends Fragment {
         blurIntensity = settingSharePreference.getBlurIntensity();
 
         usePcEnabled = settingSharePreference.isUsePcEnabled();
+        micEnabled = settingSharePreference.isMicEnabled();
+        audioFormat = settingSharePreference.getAudioFormat();
 
         if (cameraHelper != null) {
             cameraHelper.setTargetFps(targetFps);
@@ -466,6 +614,7 @@ public class MobCamFragment extends Fragment {
         }
         loadSmartConfigSettings();
         applyPreviewColorFilter();
+        refreshMicUi();
         if (!cameraHelper.isRunning()) {
             cameraHelper.start(cameraStartListener);
         }
@@ -487,6 +636,10 @@ public class MobCamFragment extends Fragment {
                 streamer.start(payload);
             }
         });
+
+        if (micEnabled) {
+            startAudioStream();
+        }
     }
 
     private void pushConfigToDesktop() {
@@ -532,6 +685,9 @@ public class MobCamFragment extends Fragment {
         if (frameStreamer != null) {
             frameStreamer.stop();
         }
+        if (audioStreamer != null) {
+            audioStreamer.stop();
+        }
         isMobCamRunning = false;
         frameCount.set(0);
         encodeNanos.set(0);
@@ -543,6 +699,7 @@ public class MobCamFragment extends Fragment {
             tvFps.setText("0 FPS");
         }
         refreshUsePcUi();
+        refreshMicUi();
     }
 
     private void showUsbDebuggingHelp() {
@@ -563,10 +720,21 @@ public class MobCamFragment extends Fragment {
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
                                            @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == CAMERA_REQUEST_CODE && grantResults.length > 0
-                && grantResults[0] == PackageManager.PERMISSION_GRANTED
-                && cameraHelper != null) {
+        boolean granted = grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+
+        if (requestCode == CAMERA_REQUEST_CODE && granted && cameraHelper != null) {
             cameraHelper.start(cameraStartListener);
+            return;
+        }
+
+        if (requestCode == AUDIO_REQUEST_CODE) {
+            if (granted) {
+                // Re-enter the toggle now that the permission check will pass.
+                toggleMic();
+            } else {
+                postMicStatus("Mic permission denied");
+            }
         }
     }
 
@@ -579,6 +747,11 @@ public class MobCamFragment extends Fragment {
             frameStreamer.setListener(null);
             frameStreamer.release();
             frameStreamer = null;
+        }
+        if (audioStreamer != null) {
+            audioStreamer.setListener(null);
+            audioStreamer.release();
+            audioStreamer = null;
         }
         if (cameraHelper != null) {
             cameraHelper.stop();
@@ -608,7 +781,9 @@ public class MobCamFragment extends Fragment {
         previewView = null;
         btnMobCam = null;
         btnUsePc = null;
+        btnMic = null;
         tvPcStatus = null;
+        tvMicStatus = null;
         tvFps = null;
     }
 }

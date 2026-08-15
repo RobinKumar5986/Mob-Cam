@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/mobcam_primary_dark"
-    xmlns:tools="http://schemas.android.com/tools"
     tools:context=".fragmets.MobCamFragment">
 
     <View
@@ -35,12 +35,12 @@
         android:id="@+id/btn_setting"
         android:layout_width="28dp"
         android:layout_height="28dp"
+        android:layout_below="@id/btn_help"
         android:layout_marginStart="16dp"
         android:layout_marginTop="10dp"
         android:contentDescription="@string/info"
         android:src="@drawable/setting"
-        app:tint="@color/white"
-        android:layout_below="@id/btn_help" />
+        app:tint="@color/white" />
 
     <ImageView
         android:id="@+id/btn_flip_cam"
@@ -52,6 +52,34 @@
         android:contentDescription="@string/flip_cam"
         android:src="@drawable/flip_cam"
         app:tint="@color/white" />
+
+    <ImageView
+        android:id="@+id/btn_mic"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
+        android:layout_below="@id/btn_flip_cam"
+        android:layout_alignParentEnd="true"
+        android:layout_marginTop="10dp"
+        android:layout_marginEnd="16dp"
+        android:background="#66000000"
+        android:padding="2dp"
+        android:contentDescription="Mic toggle"
+        android:src="@drawable/mic_off"
+        app:tint="@color/white" />
+
+    <TextView
+        android:id="@+id/tv_mic_status"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_below="@id/btn_mic"
+        android:layout_alignParentEnd="true"
+        android:layout_marginTop="6dp"
+        android:layout_marginEnd="16dp"
+        android:maxWidth="160dp"
+        android:text=""
+        android:textAlignment="viewEnd"
+        android:textColor="#AAFFFFFF"
+        android:textSize="10sp" />
 
     <Button
         android:id="@+id/btn_mob_cam"
@@ -74,11 +102,11 @@
         android:layout_below="@id/btn_setting"
         android:layout_marginStart="16dp"
         android:layout_marginTop="16dp"
+        android:background="#66000000"
+        android:padding="6dp"
         android:text="Dim"
         android:textColor="@color/white"
-        android:textStyle="bold"
-        android:padding="6dp"
-        android:background="#66000000" />
+        android:textStyle="bold" />
 
     <TextView
         android:id="@+id/btn_use_pc"
@@ -87,11 +115,11 @@
         android:layout_below="@id/btn_dim"
         android:layout_marginStart="16dp"
         android:layout_marginTop="16dp"
+        android:background="#66000000"
+        android:padding="6dp"
         android:text="Use PC"
         android:textColor="@color/white"
-        android:textStyle="bold"
-        android:padding="6dp"
-        android:background="#66000000" />
+        android:textStyle="bold" />
 
     <TextView
         android:id="@+id/tv_pc_status"

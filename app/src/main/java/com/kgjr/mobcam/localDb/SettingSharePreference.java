@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 
+import com.kgjr.mobcam.helpers.AudioFormatOption;
 import com.kgjr.mobcam.helpers.BackgroundOption;
 
 public class SettingSharePreference {
@@ -25,6 +26,8 @@ public class SettingSharePreference {
     private static final String KEY_BLUR_INTENSITY = "blur_intensity";
     private static final String KEY_TARGET_FPS = "target_fps";
     private static final String KEY_USE_PC = "use_pc";
+    private static final String KEY_MIC_ENABLED = "mic_enabled";
+    private static final String KEY_AUDIO_FORMAT = "audio_format";
 
     public static final int DEFAULT_VALUE = 100;
     public static final int MIN_ISO = 100;
@@ -112,6 +115,17 @@ public class SettingSharePreference {
         return preferences.getBoolean(KEY_USE_PC, false);
     }
 
+    /** True when the microphone should stream alongside the video. */
+    public boolean isMicEnabled() {
+        return preferences.getBoolean(KEY_MIC_ENABLED, false);
+    }
+
+    /** Capture format for the microphone stream. */
+    public AudioFormatOption getAudioFormat() {
+        return AudioFormatOption.fromName(
+                preferences.getString(KEY_AUDIO_FORMAT, AudioFormatOption.VOICE_16K.name()));
+    }
+
     /**
      * Writes every setting. Uses commit() rather than apply() so the values are
      * on disk before the caller navigates away or the process goes down.
@@ -154,6 +168,21 @@ public class SettingSharePreference {
     public void saveUsePc(boolean usePc) {
         preferences.edit()
                 .putBoolean(KEY_USE_PC, usePc)
+                .commit();
+    }
+
+    /** Persists the mic toggle so the mode survives app restarts. */
+    public void saveMicEnabled(boolean micEnabled) {
+        preferences.edit()
+                .putBoolean(KEY_MIC_ENABLED, micEnabled)
+                .commit();
+    }
+
+    /** Persists the chosen microphone capture format. */
+    public void saveAudioFormat(AudioFormatOption option) {
+        preferences.edit()
+                .putString(KEY_AUDIO_FORMAT,
+                        (option != null ? option : AudioFormatOption.VOICE_16K).name())
                 .commit();
     }
 }
